@@ -1,47 +1,118 @@
-import type { Walk, WalkSummary } from '@/types/walk';
 import { STORAGE_KEYS } from '@/constants/storageKeys';
+import type { Coordinate, Walk, WalkSummary } from '@/types/walk';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SQLite from 'expo-sqlite';
 
-// As caminhadas ficam só no aparelho, uma lista por usuário (outro usuário no mesmo aparelho não as vê).
-const keyFor = (userId: string) => `${STORAGE_KEYS.walks}:${userId}`;
+type SummaryRow = {
+  id: string;
+  date: string;
+  distance: number;
+  duration: number;
+  pace: number;
+  goal: number;
+  goal_reached: number;
+};
+type WalkRow = SummaryRow & { route: string };
 
-async function readAll(userId: string): Promise<Walk[]> {
+const SCHEMA = `
+  PRAGMA journal_mode = WAL;
+  CREATE TABLE IF NOT EXISTS walks (
+    user_id      TEXT    NOT NULL,
+    id           TEXT    NOT NULL,
+    date         TEXT    NOT NULL,
+    distance     REAL    NOT NULL,
+    duration     REAL    NOT NULL,
+    pace         REAL    NOT NULL,
+    goal         REAL    NOT NULL,
+    goal_reached INTEGER NOT NULL,
+    route        TEXT    NOT NULL,
+    PRIMARY KEY (user_id, id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_walks_user_date ON walks (user_id, date DESC);
+`;
+
+let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+
+function getDb(): Promise<SQLite.SQLiteDatabase> {
+  dbPromise ??= (async () => {
+    const db = await SQLite.openDatabaseAsync('ultraride.db');
+    await db.execAsync(SCHEMA);
+    return db;
+  })().catch((error) => {
+    dbPromise = null; 
+    throw error;
+  });
+  return dbPromise;
+}
+
+const insertWalk = (db: SQLite.SQLiteDatabase, userId: string, w: Walk) =>
+  db.runAsync(
+    `INSERT OR REPLACE INTO walks (user_id, id, date, distance, duration, pace, goal, goal_reached, route)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    userId, w.id, w.date, w.distance, w.duration, w.pace, w.goal, w.goalReached ? 1 : 0, JSON.stringify(w.route),
+  );
+
+const migrated = new Set<string>();
+
+async function migrateLegacy(db: SQLite.SQLiteDatabase, userId: string) {
+  if (migrated.has(userId)) return;
+  migrated.add(userId);
+  const key = `${STORAGE_KEYS.walks}:${userId}`;
   try {
-    const raw = await AsyncStorage.getItem(keyFor(userId));
-    return raw ? (JSON.parse(raw) as Walk[]) : [];
+    const raw = await AsyncStorage.getItem(key);
+    if (!raw) return;
+    const walks = JSON.parse(raw) as Walk[];
+    await db.withTransactionAsync(async () => {
+      for (const w of walks) await insertWalk(db, userId, w);
+    });
+    await AsyncStorage.removeItem(key);
   } catch {
-    return [];
+    
   }
 }
 
-const writeAll = (userId: string, walks: Walk[]) =>
-  AsyncStorage.setItem(keyFor(userId), JSON.stringify(walks));
+async function open(userId: string) {
+  const db = await getDb();
+  await migrateLegacy(db, userId);
+  return db;
+}
 
-/** Lista sem o percurso (leve para as telas de histórico e dashboard). */
 export async function getWalks(userId: string): Promise<WalkSummary[]> {
-  return (await readAll(userId)).map((w) => ({
-    id: w.id,
-    date: w.date,
-    distance: w.distance,
-    duration: w.duration,
-    pace: w.pace,
-    goal: w.goal,
-    goalReached: w.goalReached,
-  }));
+  const db = await open(userId);
+  const rows = await db.getAllAsync<SummaryRow>(
+    `SELECT id, date, distance, duration, pace, goal, goal_reached
+       FROM walks WHERE user_id = ? ORDER BY date DESC`,
+    userId,
+  );
+  return rows.map(toSummary);
 }
 
-/** Uma caminhada com o percurso. */
 export async function getWalk(userId: string, id: string): Promise<Walk | null> {
-  return (await readAll(userId)).find((w) => w.id === id) ?? null;
+  const db = await open(userId);
+  const row = await db.getFirstAsync<WalkRow>(
+    `SELECT id, date, distance, duration, pace, goal, goal_reached, route
+       FROM walks WHERE user_id = ? AND id = ?`,
+    userId, id,
+  );
+  return row ? { ...toSummary(row), route: JSON.parse(row.route) as Coordinate[] } : null;
 }
 
-/** Salva (ou substitui, se o id já existir). */
+// Salva a Caminhada
 export async function saveWalk(userId: string, walk: Walk): Promise<void> {
-  const walks = (await readAll(userId)).filter((w) => w.id !== walk.id);
-  walks.push(walk);
-  await writeAll(userId, walks);
+  await insertWalk(await open(userId), userId, walk);
 }
 
 export async function deleteWalk(userId: string, id: string): Promise<void> {
-  await writeAll(userId, (await readAll(userId)).filter((w) => w.id !== id));
+  const db = await open(userId);
+  await db.runAsync('DELETE FROM walks WHERE user_id = ? AND id = ?', userId, id);
 }
+
+const toSummary = (r: SummaryRow): WalkSummary => ({
+  id: r.id,
+  date: r.date,
+  distance: r.distance,
+  duration: r.duration,
+  pace: r.pace,
+  goal: r.goal,
+  goalReached: r.goal_reached === 1,
+});

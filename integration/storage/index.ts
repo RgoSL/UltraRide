@@ -24,6 +24,5 @@ export const storage = {
   setSettings: (settings: Settings) =>
     AsyncStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings)),
 
-  /** Encerra a sessão (as configurações e as caminhadas ficam no aparelho). */
   clearSession: () => AsyncStorage.removeItem(STORAGE_KEYS.user),
 };

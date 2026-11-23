@@ -24,7 +24,11 @@
         "backgroundColor": "#000000",
         "foregroundImage": "./assets/android-icon-foreground.png"
       },
-      "permissions": ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "VIBRATE"],
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "VIBRATE"
+      ],
       "predictiveBackGestureEnabled": false
     },
     "web": {
@@ -40,7 +44,8 @@
           "locationWhenInUsePermission": "O UltraRide usa sua localização para registrar o percurso das caminhadas."
         }
       ],
-      "expo-audio"
+      "expo-audio",
+      "expo-sqlite"
     ]
   }
 }
