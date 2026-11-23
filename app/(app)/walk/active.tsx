@@ -20,7 +20,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { Alert, BackHandler, Linking, Platform, StyleSheet, Text, View } from 'react-native';
 
 export default function ActiveWalkRoute() {
-  // Registro de caminhada é só mobile
+
   if (Platform.OS === 'web') return <Redirect href="/" />;
   return <ActiveWalkScreen />;
 }
@@ -69,7 +69,7 @@ function ActiveWalkScreen() {
   }, [confirmCancel]);
 
   const finish = () => {
-    if (tracker.distance < 0.01) {
+    if (tracker.distance < 0) {
       Alert.alert('Nenhum deslocamento', 'Quase nada foi registrado. Deseja descartar a caminhada?', [
         { text: 'Continuar', style: 'cancel' },
         { text: 'Descartar', style: 'destructive', onPress: discard },
